@@ -1,0 +1,7 @@
+{
+  "name": "CivicTwin",
+  "description": "AI-Powered Digital Twin Platform for Smart Cities featuring live IoT telemetry, predictive risk modeling, What-If urban simulations, and citizen-authority intelligence queue.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
+

@@ -1,0 +1,56 @@
+{
+  "entities": {
+    "Report": {
+      "title": "Civic Report",
+      "description": "Citizen infrastructure grievance report",
+      "type": "object",
+      "properties": {
+        "reportId": { "type": "string" },
+        "userId": { "type": "string" },
+        "reporterName": { "type": "string" },
+        "reporterEmail": { "type": "string" },
+        "reporter_name": { "type": "string" },
+        "reporter_email": { "type": "string" },
+        "reporter_phone": { "type": "string" },
+        "reporter_ward": { "type": "string" },
+        "issueType": { "type": "string" },
+        "issue_type": { "type": "string" },
+        "category": { "type": "string" },
+        "title": { "type": "string" },
+        "problem_statement": { "type": "string" },
+        "description": { "type": "string" },
+        "address": { "type": "string" },
+        "location": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "imageUrl": { "type": "string" },
+        "image_url": { "type": "string" },
+        "priority": { "type": "string", "enum": ["P1", "P2", "P3", "P4"] },
+        "severity": { "type": "string", "enum": ["CRITICAL", "HIGH", "MEDIUM", "LOW"] },
+        "status": { "type": "string", "enum": ["Pending", "In Progress", "Resolved"] },
+        "ai_confidence": { "type": "number" },
+        "ai_triage_notes": { "type": "string" },
+        "admin_notes": { "type": "string" },
+        "assigned_department": { "type": "string" },
+        "assigned_officer": { "type": "string" },
+        "resolved_at": { "type": "string" },
+        "resolved_by": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "created_at": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "updated_at": { "type": "string" }
+      },
+      "required": ["description", "status"]
+    }
+  },
+  "firestore": {
+    "/reports/{reportId}": {
+      "schema": "Report",
+      "description": "Primary citizen reports collection for CivicTwin"
+    },
+    "/citizen_reports/{reportId}": {
+      "schema": "Report",
+      "description": "Legacy citizen reports collection"
+    }
+  }
+}

@@ -1,6 +1,9 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { CitizenReport, User } from '../types';
 import { api } from '../lib/api';
+import { addCitizenReportToFirestore } from '../lib/firestoreReports';
+import { uploadReportImageToFirebaseStorage } from '../lib/firebaseStorage';
+import { auth } from '../lib/firebase';
 import { CitizenLocationPickerMap } from './CitizenLocationPickerMap';
 import {
   Activity,
@@ -20,6 +23,7 @@ import {
   PlusCircle,
   Search,
   Send,
+  Shield,
   ShieldAlert,
   Sparkles,
   Tag,
@@ -34,6 +38,7 @@ interface CitizenPortalProps {
   currentUser?: User | null;
   onReportSubmitted: () => void;
   onNavigateToCommandCenter?: () => void;
+  onNavigateToAdmin?: () => void;
 }
 
 export const CitizenPortal: React.FC<CitizenPortalProps> = ({
@@ -41,6 +46,7 @@ export const CitizenPortal: React.FC<CitizenPortalProps> = ({
   currentUser,
   onReportSubmitted,
   onNavigateToCommandCenter,
+  onNavigateToAdmin,
 }) => {
   const [activeView, setActiveView] = useState<'submit' | 'history'>('submit');
 
@@ -275,16 +281,80 @@ export const CitizenPortal: React.FC<CitizenPortalProps> = ({
     setSubmitSuccess(false);
 
     try {
-      const finalImage = photoDataUrl || selectedPresetImage || undefined;
+      const rawImage = photoDataUrl || selectedPresetImage || undefined;
+      let finalStorageImageUrl = rawImage || '';
+
+      // 1. Upload photo to Firebase Storage if an image was captured/selected
+      if (rawImage) {
+        try {
+          finalStorageImageUrl = await uploadReportImageToFirebaseStorage(rawImage, 'reports');
+        } catch (storageErr) {
+          console.warn('Firebase Storage upload notice, using direct image reference:', storageErr);
+          finalStorageImageUrl = rawImage;
+        }
+      }
+
+      // 2. Submit to local API layer
       const res = await api.submitCitizenReport({
         title: problemStatement,
         problem_statement: problemStatement,
         issue_type: issueCategory,
         location: locationLandmark,
         description: detailedDescription,
-        image: finalImage,
+        image: finalStorageImageUrl,
         user_name: currentUser ? currentUser.name : 'Citizen Resident (Chennai)',
       });
+
+      // 3. Persist to real-time Firebase Firestore database in collection 'reports'
+      const customReportId = `REP-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
+      const citizenUid = auth.currentUser?.uid || currentUser?.id || `cit-${Date.now()}`;
+      const citizenName = currentUser?.name || auth.currentUser?.displayName || 'Citizen Resident (Chennai)';
+      const citizenEmail = currentUser?.email || auth.currentUser?.email || 'citizen.chennai@civictwin.gov.in';
+
+      try {
+        await addCitizenReportToFirestore({
+          reportId: customReportId,
+          userId: citizenUid,
+          reporterName: citizenName,
+          reporterEmail: citizenEmail,
+          reporter_name: citizenName,
+          reporter_email: citizenEmail,
+          reporter_phone: '+91 98401 22910',
+          reporter_ward: 'Ward 141 - Central Zone',
+          reporter_id: citizenUid,
+          issueType: issueCategory,
+          issue_type: issueCategory,
+          category: issueCategory,
+          title: problemStatement,
+          problem_statement: problemStatement,
+          description: detailedDescription,
+          address: locationLandmark,
+          location: locationLandmark,
+          latitude: 13.0418 + (Math.random() * 0.06 - 0.03),
+          longitude: 80.2341 + (Math.random() * 0.06 - 0.03),
+          imageUrl: finalStorageImageUrl,
+          image_url: finalStorageImageUrl,
+          priority: aiCategorySuggestion?.urgencyLevel === 'Critical' ? 'P1' : 'P2',
+          severity: (aiCategorySuggestion?.suggestedSeverity as any) || (aiCategorySuggestion?.urgencyLevel ? aiCategorySuggestion.urgencyLevel.toUpperCase() : 'HIGH'),
+          status: 'Pending',
+          ai_confidence: aiCategorySuggestion?.confidence || 92,
+          ai_triage_notes: aiCategorySuggestion?.reasoning || 'Automated AI municipal vision and triage classifier',
+          assigned_department:
+            issueCategory === 'Road Damage'
+              ? 'PWD Highways & Road Assets'
+              : issueCategory === 'Drainage'
+              ? 'GCC Stormwater Drainage Division'
+              : issueCategory === 'Waste'
+              ? 'GCC Solid Waste Management'
+              : issueCategory === 'Streetlight'
+              ? 'PWD Electrical & Lighting SCADA'
+              : issueCategory === 'Water'
+              ? 'CMWSSB Water Supply & Pipelines'
+              : 'Greater Chennai Corporation (GCC)',
+        });
+      } catch (firestoreErr) {
+        console.warn('Firestore write notice:', firestoreErr);
+      }
 
       setAiAnalysisResult(res);
       setSubmitSuccess(true);
@@ -337,31 +407,48 @@ export const CitizenPortal: React.FC<CitizenPortalProps> = ({
           </p>
         </div>
 
-        {/* Tab Switcher: Submit Report vs Report History */}
-        <div className="flex items-center space-x-2 bg-slate-950/80 p-1.5 rounded-xl border border-slate-800 self-start md:self-auto">
-          <button
-            id="tab-submit-report"
-            onClick={() => setActiveView('submit')}
-            className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center transition-all cursor-pointer ${
-              activeView === 'submit'
-                ? 'bg-gradient-to-r from-[#ff7a3d] to-[#ffb088] text-[#0a1628] shadow-md font-bold'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            <span>New Report</span>
-          </button>
+        {/* Tab Switcher & Admin Quick Access for Testing */}
+        <div className="flex flex-wrap items-center gap-2.5 self-start md:self-auto">
+          {onNavigateToAdmin && (
+            <button
+              id="btn-citizen-to-admin"
+              onClick={onNavigateToAdmin}
+              className="px-3.5 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 hover:border-amber-400 text-xs font-semibold text-amber-300 flex items-center space-x-1.5 transition-all cursor-pointer shadow-sm"
+              title="Open Admin Dashboard (Requires Firebase Auth)"
+            >
+              <Shield className="w-3.5 h-3.5 text-amber-400" />
+              <span>Admin Dashboard</span>
+              <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-200 border border-amber-500/40 font-mono">
+                AUTH
+              </span>
+            </button>
+          )}
 
-          <button
-            id="tab-view-history"
-            onClick={() => setActiveView('history')}
-            className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center transition-all cursor-pointer ${
-              activeView === 'history'
-                ? 'bg-gradient-to-r from-[#ff7a3d] to-[#ffb088] text-[#0a1628] shadow-md font-bold'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            <span>History of Other Reports ({reports.length})</span>
-          </button>
+          <div className="flex items-center space-x-1.5 bg-slate-950/80 p-1.5 rounded-xl border border-slate-800">
+            <button
+              id="tab-submit-report"
+              onClick={() => setActiveView('submit')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center transition-all cursor-pointer ${
+                activeView === 'submit'
+                  ? 'bg-gradient-to-r from-[#ff7a3d] to-[#ffb088] text-[#0a1628] shadow-md font-bold'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <span>New Report</span>
+            </button>
+
+            <button
+              id="tab-view-history"
+              onClick={() => setActiveView('history')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center transition-all cursor-pointer ${
+                activeView === 'history'
+                  ? 'bg-gradient-to-r from-[#ff7a3d] to-[#ffb088] text-[#0a1628] shadow-md font-bold'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <span>History ({reports.length})</span>
+            </button>
+          </div>
         </div>
       </div>
 

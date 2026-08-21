@@ -29,7 +29,46 @@ export const App: React.FC = () => {
     }
   });
 
-  const [activeTab, setActiveTab] = useState<'command-center' | 'simulator' | 'citizen-portal' | 'analytics' | 'admin'>('command-center');
+  const [activeTab, setActiveTab] = useState<'command-center' | 'simulator' | 'citizen-portal' | 'analytics' | 'admin'>(() => {
+    if (typeof window !== 'undefined') {
+      const hash = window.location.hash.replace('#', '');
+      if (hash === 'admin' || hash === 'citizen-portal' || hash === 'command-center' || hash === 'simulator' || hash === 'analytics') {
+        return hash as any;
+      }
+    }
+    return 'command-center';
+  });
+
+  const [directAdminOpen, setDirectAdminOpen] = useState(() => {
+    if (typeof window !== 'undefined') {
+      return window.location.hash === '#admin' || window.location.search.includes('tab=admin');
+    }
+    return false;
+  });
+
+  // Listen to hash changes in browser
+  useEffect(() => {
+    const handleHashChange = () => {
+      const hash = window.location.hash.replace('#', '');
+      if (hash === 'admin') {
+        setDirectAdminOpen(true);
+        setActiveTab('admin');
+      } else if (hash === 'citizen-portal' || hash === 'command-center' || hash === 'simulator' || hash === 'analytics') {
+        setActiveTab(hash as any);
+        setDirectAdminOpen(false);
+      }
+    };
+
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
+
+  const handleTabChange = (tab: 'command-center' | 'simulator' | 'citizen-portal' | 'analytics' | 'admin') => {
+    setActiveTab(tab);
+    if (typeof window !== 'undefined') {
+      window.location.hash = `#${tab}`;
+    }
+  };
   const [issues, setIssues] = useState<CivicIssue[]>([]);
   const [sensors, setSensors] = useState<Sensor[]>([]);
   const [predictions, setPredictions] = useState<Prediction[]>([]);
@@ -166,11 +205,29 @@ export const App: React.FC = () => {
     return <BootSequence onComplete={handleBootComplete} />;
   }
 
-  // 2. Authentication First: If no user is logged in, show PortalLoginPage first!
+  // 2. Authentication First: If no user is logged in and not in direct Admin mode, show PortalLoginPage
   if (!currentUser) {
+    if (directAdminOpen || activeTab === 'admin') {
+      return (
+        <div className="min-h-screen bg-[#05090f] text-[#f2f5fa] font-sans flex flex-col">
+          <AdminPortal
+            onRefreshData={fetchData}
+            onExitToPublicView={() => {
+              setDirectAdminOpen(false);
+              handleTabChange('citizen-portal');
+            }}
+          />
+        </div>
+      );
+    }
+
     return (
       <PortalLoginPage
         onLoginSuccess={handleLoginFromPortal}
+        onOpenAdminDashboard={() => {
+          setDirectAdminOpen(true);
+          handleTabChange('admin');
+        }}
       />
     );
   }
@@ -185,7 +242,7 @@ export const App: React.FC = () => {
       <Navbar
         user={currentUser}
         activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        setActiveTab={handleTabChange}
         activeAlerts={alerts}
         onOpenAlerts={() => setIsAlertsOpen(true)}
         onOpenArchitecture={() => setIsArchitectureOpen(true)}
@@ -207,7 +264,7 @@ export const App: React.FC = () => {
                 alerts={alerts}
                 citizenReports={citizenReports}
                 onUpdateIssueStatus={handleUpdateIssueStatus}
-                onNavigateToCitizenReports={() => setActiveTab('citizen-portal')}
+                onNavigateToCitizenReports={() => handleTabChange('citizen-portal')}
               />
             ) : currentUser.subRole === 'pwd_civic' ? (
               <CivicDepartmentView
@@ -217,7 +274,7 @@ export const App: React.FC = () => {
                 alerts={alerts}
                 citizenReports={citizenReports}
                 onUpdateIssueStatus={handleUpdateIssueStatus}
-                onNavigateToCitizenReports={() => setActiveTab('citizen-portal')}
+                onNavigateToCitizenReports={() => handleTabChange('citizen-portal')}
               />
             ) : (
               /* Higher Authority & Admin: Full Digital Twin Command Center with ALL controls */
@@ -229,8 +286,8 @@ export const App: React.FC = () => {
                 alerts={alerts}
                 onUpdateIssueStatus={handleUpdateIssueStatus}
                 onRunAiPrediction={handleRunAiPrediction}
-                onNavigateToSimulator={() => setActiveTab('simulator')}
-                onNavigateToCitizen={() => setActiveTab('citizen-portal')}
+                onNavigateToSimulator={() => handleTabChange('simulator')}
+                onNavigateToCitizen={() => handleTabChange('citizen-portal')}
               />
             )}
           </>
@@ -253,17 +310,19 @@ export const App: React.FC = () => {
             onReportSubmitted={() => {
               fetchData();
             }}
-            onNavigateToCommandCenter={() => setActiveTab('command-center')}
+            onNavigateToCommandCenter={() => handleTabChange('command-center')}
+            onNavigateToAdmin={() => handleTabChange('admin')}
           />
         )}
 
         {/* Analytics View */}
         {activeTab === 'analytics' && <AnalyticsView />}
 
-        {/* Admin Control Portal (Only for Higher Authority) */}
+        {/* Admin Control Portal (Firestore & Firebase Auth) */}
         {activeTab === 'admin' && (
           <AdminPortal
             onRefreshData={fetchData}
+            onExitToPublicView={() => handleTabChange('citizen-portal')}
           />
         )}
       </main>

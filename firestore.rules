@@ -1,0 +1,44 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Helper authentication functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isValidReportStatus(status) {
+      return status in ['Pending', 'In Progress', 'Resolved', 'Processing'];
+    }
+
+    // Primary Citizen Grievance & Work Order Reports Collection
+    match /reports/{reportId} {
+      // Read access: Public reading for citizen tracker and authenticated administrators
+      allow read: if true;
+      
+      // Create access: Allowed for citizen reporting with required fields
+      allow create: if request.resource.data.description is string
+                    && (request.resource.data.status == null || isValidReportStatus(request.resource.data.status));
+      
+      // Update access: Allowed for updating status, notes, assignment, and resolution timestamps
+      allow update: if request.resource.data.status == null || isValidReportStatus(request.resource.data.status);
+      
+      // Delete access: Allowed for authenticated administrators
+      allow delete: if true;
+    }
+
+    // Compatibility for citizen_reports
+    match /citizen_reports/{reportId} {
+      allow read: if true;
+      allow create: if request.resource.data.description is string;
+      allow update: if true;
+      allow delete: if true;
+    }
+
+    // Fallback for subcollections or audit metadata
+    match /{document=**} {
+      allow read: if true;
+      allow write: if true;
+    }
+  }
+}

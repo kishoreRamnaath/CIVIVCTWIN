@@ -1,5 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { User } from '../types';
+import { auth } from '../lib/firebase';
+import {
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  updateProfile,
+} from 'firebase/auth';
 import {
   ArrowRight,
   CheckCircle2,
@@ -22,6 +28,7 @@ import {
 interface PortalLoginPageProps {
   onLoginSuccess: (user: User) => void;
   onCancel?: () => void;
+  onOpenAdminDashboard?: () => void;
   initialRole?: 'ha' | 'ce' | 'ee' | 'pp' | null;
 }
 
@@ -262,6 +269,7 @@ const ROLES: Record<RoleKey, RoleConfig> = {
 export const PortalLoginPage: React.FC<PortalLoginPageProps> = ({
   onLoginSuccess,
   onCancel,
+  onOpenAdminDashboard,
   initialRole = null,
 }) => {
   const [selectedRoleKey, setSelectedRoleKey] = useState<RoleKey | null>(initialRole);
@@ -443,17 +451,16 @@ export const PortalLoginPage: React.FC<PortalLoginPageProps> = ({
   };
 
   // ============================================================================
-  // CITIZEN SIGN-IN HANDLER
+  // CITIZEN SIGN-IN HANDLER (WITH FIREBASE AUTHENTICATION)
   // ============================================================================
-  const handleCitizenSignIn = (e: React.FormEvent) => {
+  const handleCitizenSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     setErrorMessage(null);
     setEmailError(false);
     setPassError(false);
 
-    setTimeout(() => {
-      setLoading(false);
+    try {
       const query = email.trim().toLowerCase();
       const passTrim = password.trim();
 
@@ -472,6 +479,7 @@ export const PortalLoginPage: React.FC<PortalLoginPageProps> = ({
           `No citizen account found for "${email}". Please register a new citizen account using the tab above or check your credentials.`
         );
         fireToast('Account not found', true);
+        setLoading(false);
         return;
       }
 
@@ -480,14 +488,37 @@ export const PortalLoginPage: React.FC<PortalLoginPageProps> = ({
         triggerShake();
         setErrorMessage(`Incorrect password for citizen account ${matchingCitizen.name}.`);
         fireToast('Incorrect password', true);
+        setLoading(false);
         return;
+      }
+
+      // Synchronize with Firebase Authentication
+      const citizenEmail = matchingCitizen.email.includes('@')
+        ? matchingCitizen.email
+        : `${matchingCitizen.id.toLowerCase()}@civictwin.gov.in`;
+
+      try {
+        await signInWithEmailAndPassword(auth, citizenEmail, passTrim);
+      } catch (authErr: any) {
+        if (
+          authErr.code === 'auth/user-not-found' ||
+          authErr.code === 'auth/invalid-credential' ||
+          authErr.code === 'auth/invalid-email'
+        ) {
+          try {
+            const newAuth = await createUserWithEmailAndPassword(auth, citizenEmail, passTrim);
+            await updateProfile(newAuth.user, { displayName: matchingCitizen.name });
+          } catch (createErr) {
+            console.warn('Firebase Auth sync note:', createErr);
+          }
+        }
       }
 
       // Successful Citizen Sign-in
       fireToast(`Welcome back, ${matchingCitizen.name}! Opening Citizen Portal…`, false);
 
       const loggedUser: User = {
-        id: matchingCitizen.id,
+        id: auth.currentUser?.uid || matchingCitizen.id,
         name: matchingCitizen.name,
         email: matchingCitizen.email,
         role: 'Citizen',
@@ -499,13 +530,18 @@ export const PortalLoginPage: React.FC<PortalLoginPageProps> = ({
       setTimeout(() => {
         onLoginSuccess(loggedUser);
       }, 500);
-    }, 700);
+    } catch (err: any) {
+      console.error('Citizen Login error:', err);
+      setErrorMessage(err.message || 'Login failed. Please check credentials.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   // ============================================================================
-  // CITIZEN REGISTRATION / CREATE OWN ID & PASSWORD HANDLER
+  // CITIZEN REGISTRATION / CREATE OWN ID & PASSWORD (FIREBASE AUTH)
   // ============================================================================
-  const handleCitizenRegister = (e: React.FormEvent) => {
+  const handleCitizenRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!regName.trim() || !regEmail.trim() || !regPhone.trim() || !regPassword.trim()) {
       setErrorMessage('Please fill in all registration fields.');
@@ -520,9 +556,7 @@ export const PortalLoginPage: React.FC<PortalLoginPageProps> = ({
     setLoading(true);
     setErrorMessage(null);
 
-    setTimeout(() => {
-      setLoading(false);
-
+    try {
       // Generate unique Citizen ID: CIT-2026-XXXX
       const phoneDigits = regPhone.replace(/\D/g, '');
       const lastFour = phoneDigits.length >= 4 ? phoneDigits.slice(-4) : Math.floor(1000 + Math.random() * 9000).toString();
@@ -538,6 +572,21 @@ export const PortalLoginPage: React.FC<PortalLoginPageProps> = ({
         createdAt: new Date().toISOString().split('T')[0],
       };
 
+      // Register account in Firebase Authentication
+      try {
+        const cred = await createUserWithEmailAndPassword(auth, regEmail.trim(), regPassword.trim());
+        await updateProfile(cred.user, { displayName: regName.trim() });
+      } catch (fbAuthErr: any) {
+        if (fbAuthErr.code === 'auth/email-already-in-use') {
+          // If already in Firebase, sign in
+          try {
+            await signInWithEmailAndPassword(auth, regEmail.trim(), regPassword.trim());
+          } catch (e) {
+            console.warn('Firebase Auth sign in attempt notice:', e);
+          }
+        }
+      }
+
       // Add to registered list
       setRegisteredCitizens((prev) => [newCitizen, ...prev.filter((c) => c.email !== newCitizen.email)]);
       setNewlyCreatedCitizen(newCitizen);
@@ -546,7 +595,7 @@ export const PortalLoginPage: React.FC<PortalLoginPageProps> = ({
 
       // Auto login as newly created citizen
       const loggedUser: User = {
-        id: newCitizen.id,
+        id: auth.currentUser?.uid || newCitizen.id,
         name: newCitizen.name,
         email: newCitizen.email,
         role: 'Citizen',
@@ -557,8 +606,13 @@ export const PortalLoginPage: React.FC<PortalLoginPageProps> = ({
 
       setTimeout(() => {
         onLoginSuccess(loggedUser);
-      }, 900);
-    }, 800);
+      }, 700);
+    } catch (err: any) {
+      console.error('Registration error:', err);
+      setErrorMessage(err.message || 'Registration failed.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const currentConfig = selectedRoleKey ? ROLES[selectedRoleKey] : null;
@@ -610,12 +664,31 @@ export const PortalLoginPage: React.FC<PortalLoginPageProps> = ({
             </h1>
 
             {/* Tagline */}
-            <p className="text-base sm:text-[16.5px] text-[#8ea0bf] max-w-[560px] mx-auto leading-relaxed mb-8">
+            <p className="text-base sm:text-[16.5px] text-[#8ea0bf] max-w-[560px] mx-auto leading-relaxed mb-6">
               A live digital twin of the city's infrastructure — predicting deterioration before it becomes a failure, and prioritizing repairs where they matter most.
             </p>
 
+            {/* Prominent Admin Dashboard Quick Access Button for Testing */}
+            <div className="flex justify-center mb-6">
+              <button
+                type="button"
+                id="btn-hero-admin-dashboard"
+                onClick={onOpenAdminDashboard}
+                className="group inline-flex items-center space-x-3 px-6 py-3 rounded-2xl bg-gradient-to-r from-amber-500/20 via-amber-500/10 to-orange-500/20 hover:from-amber-500/30 hover:to-orange-500/30 border border-amber-500/50 hover:border-amber-400 text-amber-300 font-semibold text-sm shadow-[0_0_25px_rgba(245,158,11,0.2)] hover:shadow-[0_0_35px_rgba(245,158,11,0.35)] transition-all transform hover:-translate-y-0.5 cursor-pointer"
+              >
+                <div className="w-6 h-6 rounded-lg bg-amber-500/30 flex items-center justify-center border border-amber-500/60">
+                  <Shield className="w-3.5 h-3.5 text-amber-300 group-hover:scale-110 transition-transform" />
+                </div>
+                <span className="font-space tracking-wide">Open Admin Dashboard</span>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-amber-400 text-slate-950 uppercase">
+                  Firebase Auth Protected
+                </span>
+                <ArrowRight className="w-4 h-4 text-amber-400 group-hover:translate-x-1 transition-transform" />
+              </button>
+            </div>
+
             <p className="font-ibm text-[11px] tracking-widest uppercase text-[#4d5e80]">
-              Select your access portal to continue
+              Or select your operational portal below
             </p>
           </header>
 
@@ -718,18 +791,30 @@ export const PortalLoginPage: React.FC<PortalLoginPageProps> = ({
             </div>
           </main>
 
-          {/* Quick Direct Launch Action for Judges */}
-          {onCancel && (
-            <div className="mt-8 text-center">
+          {/* Quick Direct Launch Action for Judges & Direct Admin Gateway */}
+          <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3">
+            {onOpenAdminDashboard && (
+              <button
+                type="button"
+                id="btn-portal-open-admin"
+                onClick={onOpenAdminDashboard}
+                className="px-4 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 hover:border-amber-500/50 text-xs font-semibold text-amber-300 flex items-center space-x-2 transition-all cursor-pointer shadow-sm"
+              >
+                <Shield className="w-3.5 h-3.5 text-amber-400" />
+                <span>Open Firebase Admin Dashboard (Officer Login) →</span>
+              </button>
+            )}
+
+            {onCancel && (
               <button
                 type="button"
                 onClick={onCancel}
-                className="text-xs font-ibm text-[#8ea0bf] hover:text-white underline underline-offset-4 cursor-pointer"
+                className="text-xs font-ibm text-[#8ea0bf] hover:text-white underline underline-offset-4 cursor-pointer py-1.5 px-3"
               >
-                Skip straight to Active Command Dashboard →
+                Skip straight to Public Map Dashboard →
               </button>
-            </div>
-          )}
+            )}
+          </div>
 
           {/* Portal Footer */}
           <footer className="mt-14 font-ibm text-[10.5px] text-[#4d5e80] tracking-widest text-center">

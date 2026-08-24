@@ -12,6 +12,7 @@ import { AdminStatsCards } from './AdminStatsCards';
 import { AdminMapView } from './AdminMapView';
 import { AdminReportsTable } from './AdminReportsTable';
 import { AdminReportDetailModal } from './AdminReportDetailModal';
+import { AdminUserManagement } from './AdminUserManagement';
 import {
   ShieldCheck,
   RefreshCw,
@@ -49,8 +50,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onExitToPublicVi
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Active Sub-Section: 'overview' | 'reports' | 'map'
-  const [activeSection, setActiveSection] = useState<'overview' | 'reports' | 'map'>('overview');
+  // Active Sub-Section: 'overview' | 'reports' | 'map' | 'admins'
+  const [activeSection, setActiveSection] = useState<'overview' | 'reports' | 'map' | 'admins'>('overview');
 
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -415,6 +416,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onExitToPublicVi
               updatingReportId={updatingReportId}
             />
           </div>
+        )}
+
+        {/* 4. ADMIN ACCESS & USER MANAGEMENT (RESTRICTED TO LOGGED-IN ADMINS) */}
+        {activeSection === 'admins' && (
+          <AdminUserManagement currentAdmin={adminUser} />
         )}
       </main>
 

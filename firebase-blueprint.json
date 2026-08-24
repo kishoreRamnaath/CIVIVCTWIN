@@ -41,6 +41,22 @@
         "updated_at": { "type": "string" }
       },
       "required": ["description", "status"]
+    },
+    "Admin": {
+      "title": "Admin User",
+      "description": "Authorized municipal administrator record",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "name": { "type": "string" },
+        "role": { "type": "string" },
+        "department": { "type": "string" },
+        "status": { "type": "string", "enum": ["Active", "Suspended"] },
+        "createdAt": { "type": "string" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["email", "name", "role"]
     }
   },
   "firestore": {
@@ -51,6 +67,18 @@
     "/citizen_reports/{reportId}": {
       "schema": "Report",
       "description": "Legacy citizen reports collection"
+    },
+    "/admins/{adminId}": {
+      "schema": "Admin",
+      "description": "Authorized administrator user profiles collection"
+    },
+    "/pwd chief engineer/{id}": {
+      "schema": "Admin",
+      "description": "PWD Chief Engineer credential verification collection"
+    },
+    "/pwd electric engineer/{id}": {
+      "schema": "Admin",
+      "description": "PWD Electric Engineer credential verification collection"
     }
   }
 }

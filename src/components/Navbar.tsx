@@ -184,23 +184,6 @@ export const Navbar: React.FC<NavbarProps> = ({
               <span>Analytics</span>
             </button>
           )}
-
-          {/* Admin Dashboard: Protected by Firebase Auth */}
-          <button
-            id="nav-tab-admin"
-            onClick={() => setActiveTab('admin')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-medium flex items-center space-x-2 whitespace-nowrap transition-all cursor-pointer shadow-sm ${
-              activeTab === 'admin'
-                ? 'bg-gradient-to-r from-amber-500/25 to-orange-500/25 text-amber-200 border border-amber-400 font-bold shadow-[0_0_15px_rgba(245,158,11,0.3)]'
-                : 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 hover:border-amber-400/60'
-            }`}
-          >
-            <Shield className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
-            <span className="font-semibold tracking-wide">Admin Dashboard</span>
-            <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-mono">
-              AUTH
-            </span>
-          </button>
         </nav>
 
         {/* Right: Telemetry, Pipeline, Alerts, Role Portal Switcher */}

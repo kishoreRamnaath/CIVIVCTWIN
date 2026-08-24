@@ -3,17 +3,13 @@ import { signOut } from 'firebase/auth';
 import { auth } from '../lib/firebase';
 import {
   ShieldCheck,
-  Database,
   RefreshCw,
   LogOut,
   ArrowLeft,
   LayoutDashboard,
   FileText,
   MapPin,
-  Sparkles,
-  Building2,
-  Bell,
-  Activity,
+  Users,
 } from 'lucide-react';
 
 interface AdminHeaderProps {
@@ -24,8 +20,8 @@ interface AdminHeaderProps {
     role: string;
     department: string;
   };
-  activeSection: 'overview' | 'reports' | 'map';
-  onSelectSection: (section: 'overview' | 'reports' | 'map') => void;
+  activeSection: 'overview' | 'reports' | 'map' | 'admins';
+  onSelectSection: (section: 'overview' | 'reports' | 'map' | 'admins') => void;
   onExitAdmin: () => void;
   onRefreshData: () => void;
   isRefreshing: boolean;
@@ -79,7 +75,7 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
         </div>
 
         {/* Center: Admin Sub-View Switcher Tabs */}
-        <div className="flex items-center space-x-1 p-1 bg-slate-900/80 rounded-xl border border-slate-800 text-xs font-mono self-start md:self-auto">
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-900/80 rounded-xl border border-slate-800 text-xs font-mono self-start md:self-auto">
           <button
             type="button"
             onClick={() => onSelectSection('overview')}
@@ -122,6 +118,19 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
           >
             <MapPin className="w-3.5 h-3.5" />
             <span>Incident Map</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onSelectSection('admins')}
+            className={`px-3 py-1.5 rounded-lg font-semibold flex items-center space-x-1.5 transition-all cursor-pointer ${
+              activeSection === 'admins'
+                ? 'bg-amber-500 text-slate-950 shadow-md font-bold'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <Users className="w-3.5 h-3.5" />
+            <span>Admin Access Control</span>
           </button>
         </div>
 

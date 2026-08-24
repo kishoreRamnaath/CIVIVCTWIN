@@ -407,23 +407,8 @@ export const CitizenPortal: React.FC<CitizenPortalProps> = ({
           </p>
         </div>
 
-        {/* Tab Switcher & Admin Quick Access for Testing */}
+        {/* Tab Switcher */}
         <div className="flex flex-wrap items-center gap-2.5 self-start md:self-auto">
-          {onNavigateToAdmin && (
-            <button
-              id="btn-citizen-to-admin"
-              onClick={onNavigateToAdmin}
-              className="px-3.5 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 hover:border-amber-400 text-xs font-semibold text-amber-300 flex items-center space-x-1.5 transition-all cursor-pointer shadow-sm"
-              title="Open Admin Dashboard (Requires Firebase Auth)"
-            >
-              <Shield className="w-3.5 h-3.5 text-amber-400" />
-              <span>Admin Dashboard</span>
-              <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-200 border border-amber-500/40 font-mono">
-                AUTH
-              </span>
-            </button>
-          )}
-
           <div className="flex items-center space-x-1.5 bg-slate-950/80 p-1.5 rounded-xl border border-slate-800">
             <button
               id="tab-submit-report"

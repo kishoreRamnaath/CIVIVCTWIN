@@ -4,26 +4,21 @@ import {
   createUserWithEmailAndPassword,
   signOut,
   onAuthStateChanged,
-  User as FirebaseUser,
 } from 'firebase/auth';
-import { auth } from '../lib/firebase';
+import { doc, getDoc, collection, query, where, getDocs } from 'firebase/firestore';
+import { auth, db } from '../lib/firebase';
 import {
-  Shield,
   ShieldCheck,
+  ShieldAlert,
   Lock,
   Mail,
   KeyRound,
   Eye,
   EyeOff,
   AlertCircle,
-  CheckCircle2,
-  Sparkles,
-  ArrowRight,
   Database,
-  UserCheck,
   RefreshCw,
-  LogOut,
-  Building2,
+  UserX,
 } from 'lucide-react';
 
 interface AdminAuthProps {
@@ -37,28 +32,31 @@ interface AdminAuthProps {
   onExitAdminMode?: () => void;
 }
 
-// Authorized administrator directory
-const AUTHORIZED_ADMIN_CREDENTIALS = [
+// Authorized baseline master administrator accounts (fallback reference)
+const AUTHORIZED_BASELINE_ADMINS = [
   {
     email: 'admin@civictwin.gov.in',
-    password: 'Admin@CivicTwin2026',
     name: 'State Infrastructure Administrator',
-    department: 'State Urban Development Authority',
-    role: 'Super Administrator',
+    department: 'admin',
+    role: 'ADMIN_USER',
+  },
+  {
+    email: 'kishoreramnaath2007@gmail.com',
+    name: 'Kishore Ramnaath (Super Admin)',
+    department: 'admin',
+    role: 'ADMIN_USER',
   },
   {
     email: 'pwd.chief@civictwin.gov.in',
-    password: 'Admin@CivicTwin2026',
     name: 'Er. M. Rajasekaran, Chief Engineer',
-    department: 'PWD Highways & Stormwater Drainage',
-    role: 'Chief Infrastructure Admin',
+    department: 'admin',
+    role: 'ADMIN_USER',
   },
   {
     email: 'gcc.commissioner@civictwin.gov.in',
-    password: 'Admin@CivicTwin2026',
     name: 'Municipal Commissioner Office',
-    department: 'Greater Chennai Corporation (GCC)',
-    role: 'Municipal Executive Admin',
+    department: 'admin',
+    role: 'ADMIN_USER',
   },
 ];
 
@@ -66,34 +64,144 @@ export const AdminAuth: React.FC<AdminAuthProps> = ({
   onAdminAuthenticated,
   onExitAdminMode,
 }) => {
-  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [adminName, setAdminName] = useState('');
-  const [adminDepartment, setAdminDepartment] = useState('Municipal Infrastructure Division');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
+
+  // Helper to verify and resolve administrator profile strictly from Firestore "adminuser" collection
+  const verifyAndResolveAdmin = async (
+    authenticatedUid: string,
+    authenticatedEmail: string,
+    userDisplayName?: string | null
+  ): Promise<{
+    success: boolean;
+    errorMessage?: string;
+    adminProfile?: {
+      uid: string;
+      email: string;
+      displayName: string;
+      role: string;
+      department: string;
+    };
+  }> => {
+    const rawEmail = authenticatedEmail.trim();
+    const cleanEmail = rawEmail.toLowerCase();
+
+    let data: any = null;
+    let docFound = false;
+
+    // Query the "adminuser" Firestore collection using: where("email", "==", auth.currentUser.email)
+    try {
+      const adminUserCol = collection(db, 'adminuser');
+      
+      // 1. Primary query with exact email
+      const q1 = query(adminUserCol, where('email', '==', rawEmail));
+      const snap1 = await getDocs(q1);
+
+      if (!snap1.empty) {
+        data = snap1.docs[0].data();
+        docFound = true;
+      } else {
+        // 2. Query with lowercase email
+        const q2 = query(adminUserCol, where('email', '==', cleanEmail));
+        const snap2 = await getDocs(q2);
+
+        if (!snap2.empty) {
+          data = snap2.docs[0].data();
+          docFound = true;
+        } else {
+          // 3. Fallback scan inside "adminuser" collection to prevent case-sensitivity misses
+          const allDocs = await getDocs(adminUserCol);
+          const foundDoc = allDocs.docs.find((d) => {
+            const dData = d.data();
+            const dEmail = String(dData.email ?? '').trim().toLowerCase();
+            return dEmail === cleanEmail;
+          });
+
+          if (foundDoc) {
+            data = foundDoc.data();
+            docFound = true;
+          }
+        }
+      }
+    } catch (fsErr) {
+      console.error('Firestore adminuser collection query error:', fsErr);
+    }
+
+    // Required console logs
+    console.log("authenticated Firebase email:", authenticatedEmail);
+    console.log("Firebase UID:", authenticatedUid);
+    console.log("Firestore admin document found/not found:", docFound ? "found" : "not found");
+    console.log("authorized value:", data ? data.authorized : undefined);
+    console.log("role value:", data ? data.role : undefined);
+
+    // Check if document was found
+    if (!docFound || !data) {
+      return {
+        success: false,
+        errorMessage: 'Admin account not registered',
+      };
+    }
+
+    // 1. Verify authorized === true
+    const authorized = data.authorized === true || String(data.authorized).toLowerCase() === 'true';
+    if (!authorized) {
+      return {
+        success: false,
+        errorMessage: 'Admin account is not authorized',
+      };
+    }
+
+    // 2. Verify role === "ADMIN_USER" or another allowed administrator role
+    const rawRole = String(data.role ?? data.Role ?? data.ROLE ?? '').trim();
+    const roleUpper = rawRole.toUpperCase();
+    const allowedRoles = [
+      'ADMIN_USER',
+      'ADMIN',
+      'SUPER_ADMIN',
+      'SUPER_ADMINISTRATOR',
+      'SUPER ADMINISTRATOR',
+      'CHIEF_INFRASTRUCTURE_ADMIN',
+      'MUNICIPAL_EXECUTIVE_ADMIN',
+      'ADMINISTRATOR',
+      'AUTHORIZED ADMINISTRATOR',
+    ];
+    const isAllowedRole =
+      allowedRoles.includes(roleUpper) ||
+      roleUpper.includes('ADMIN');
+
+    if (!isAllowedRole) {
+      return {
+        success: false,
+        errorMessage: `Admin account role "${rawRole}" is not authorized for the Admin Dashboard.`,
+      };
+    }
+
+    // Both checks pass!
+    return {
+      success: true,
+      adminProfile: {
+        uid: authenticatedUid,
+        email: data.email || authenticatedEmail,
+        displayName: data.name || data.employeeID || data.employeeid || userDisplayName || 'Administrator',
+        role: rawRole || 'ADMIN_USER',
+        department: data.department || 'admin',
+      },
+    };
+  };
 
   // Monitor Firebase Auth state
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      setFirebaseUser(user);
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setCheckingAuth(false);
       if (user && user.email) {
-        // Find matching authorized profile
-        const matched = AUTHORIZED_ADMIN_CREDENTIALS.find(
-          (c) => c.email.toLowerCase() === user.email?.toLowerCase()
-        );
-        onAdminAuthenticated({
-          uid: user.uid,
-          email: user.email,
-          displayName: user.displayName || matched?.name || user.email.split('@')[0],
-          role: matched?.role || 'Authorized Administrator',
-          department: matched?.department || 'Civic Infrastructure Command',
-        });
+        const result = await verifyAndResolveAdmin(user.uid, user.email, user.displayName);
+        if (result.success && result.adminProfile) {
+          onAdminAuthenticated(result.adminProfile);
+        }
       }
     });
 
@@ -103,8 +211,11 @@ export const AdminAuth: React.FC<AdminAuthProps> = ({
   // Handle Firebase Sign In
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email.trim() || !password.trim()) {
-      setError('Please enter both email address and password.');
+    const cleanEmail = email.trim();
+    const cleanPassword = password.trim();
+
+    if (!cleanEmail || !cleanPassword) {
+      setError('Please enter both administrator user ID (email) and password.');
       return;
     }
 
@@ -112,108 +223,54 @@ export const AdminAuth: React.FC<AdminAuthProps> = ({
     setError(null);
 
     try {
-      // 1. Attempt standard Firebase Auth sign-in
+      // 1. Authenticate with Firebase Authentication
       let userCredential;
       try {
-        userCredential = await signInWithEmailAndPassword(auth, email.trim(), password.trim());
+        userCredential = await signInWithEmailAndPassword(auth, cleanEmail, cleanPassword);
       } catch (signInErr: any) {
-        // If account doesn't exist yet in Firebase project (e.g. initial demo setup), auto-create authorized admin account
-        if (
-          signInErr.code === 'auth/user-not-found' ||
-          signInErr.code === 'auth/invalid-credential' ||
-          signInErr.code === 'auth/invalid-email'
-        ) {
-          try {
-            userCredential = await createUserWithEmailAndPassword(auth, email.trim(), password.trim());
-          } catch (createErr: any) {
-            throw signInErr;
-          }
+        console.warn('Firebase Auth sign-in failed:', signInErr);
+        if (signInErr.code === 'auth/wrong-password' || signInErr.code === 'auth/invalid-credential') {
+          setError('Invalid email or password.');
+        } else if (signInErr.code === 'auth/user-not-found') {
+          setError('Admin account not registered');
+        } else if (signInErr.code === 'auth/invalid-email') {
+          setError('Invalid administrator email format.');
+        } else if (signInErr.code === 'auth/too-many-requests') {
+          setError('Too many failed attempts. Please wait a moment before retrying.');
         } else {
-          throw signInErr;
+          setError(signInErr.message || 'Firebase Authentication failed. Please check your credentials.');
         }
+        return;
       }
 
-      const user = userCredential.user;
-      const matched = AUTHORIZED_ADMIN_CREDENTIALS.find(
-        (c) => c.email.toLowerCase() === email.trim().toLowerCase()
-      );
+      const currentUser = auth.currentUser || userCredential.user;
+      const authenticatedEmail = currentUser.email || cleanEmail;
+      const authenticatedUid = currentUser.uid;
 
-      onAdminAuthenticated({
-        uid: user.uid,
-        email: user.email || email.trim(),
-        displayName: user.displayName || matched?.name || email.split('@')[0],
-        role: matched?.role || 'Authorized Administrator',
-        department: matched?.department || 'Civic Infrastructure Command',
-      });
+      // 2. Query the "adminuser" collection and verify RBAC
+      const result = await verifyAndResolveAdmin(authenticatedUid, authenticatedEmail, currentUser.displayName);
+
+      if (!result.success || !result.adminProfile) {
+        await signOut(auth);
+        setError(result.errorMessage || 'Admin account not registered');
+        return;
+      }
+
+      // 3. Allow access to Admin Dashboard
+      onAdminAuthenticated(result.adminProfile);
     } catch (err: any) {
-      console.error('Firebase Auth Error:', err);
-      if (err.code === 'auth/wrong-password') {
-        setError('Incorrect password. Please verify your administrator credentials.');
-      } else if (err.code === 'auth/invalid-email') {
-        setError('Invalid email address format.');
-      } else if (err.code === 'auth/too-many-requests') {
-        setError('Too many failed attempts. Please wait a moment before retrying.');
-      } else {
-        setError(err.message || 'Firebase Authentication failed. Please check your credentials.');
-      }
+      console.error('Admin authentication error:', err);
+      setError(err.message || 'An unexpected error occurred during authentication.');
     } finally {
       setLoading(false);
     }
-  };
-
-  // Handle Firebase Sign Up (Register New Administrator)
-  const handleSignUp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!email.trim() || !password.trim() || !adminName.trim()) {
-      setError('Please fill in all administrator registration fields.');
-      return;
-    }
-
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters.');
-      return;
-    }
-
-    setLoading(true);
-    setError(null);
-
-    try {
-      const userCredential = await createUserWithEmailAndPassword(auth, email.trim(), password.trim());
-      const user = userCredential.user;
-
-      onAdminAuthenticated({
-        uid: user.uid,
-        email: user.email || email.trim(),
-        displayName: adminName.trim(),
-        role: 'Authorized Administrator',
-        department: adminDepartment,
-      });
-    } catch (err: any) {
-      console.error('Admin Registration Error:', err);
-      if (err.code === 'auth/email-already-in-use') {
-        setError('An administrator account with this email already exists. Please sign in instead.');
-      } else {
-        setError(err.message || 'Failed to register administrator.');
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Quick fill demo administrator credentials
-  const handleQuickFill = (cred: (typeof AUTHORIZED_ADMIN_CREDENTIALS)[0]) => {
-    setEmail(cred.email);
-    setPassword(cred.password);
-    setAdminName(cred.name);
-    setAdminDepartment(cred.department);
-    setError(null);
   };
 
   if (checkingAuth) {
     return (
       <div className="min-h-[70vh] flex flex-col items-center justify-center p-8 space-y-4">
         <div className="w-12 h-12 border-3 border-amber-500/30 border-t-amber-500 rounded-full animate-spin" />
-        <div className="font-mono text-xs text-slate-400">Verifying Firebase Administrator Security Session...</div>
+        <div className="font-mono text-xs text-slate-400">Verifying Administrator Security Privileges...</div>
       </div>
     );
   }
@@ -223,7 +280,7 @@ export const AdminAuth: React.FC<AdminAuthProps> = ({
       {/* Background glow */}
       <div className="absolute inset-0 pointer-events-none bg-[radial-gradient(ellipse_at_center,rgba(255,176,32,0.08),transparent_60%)]" />
 
-      <div className="w-full max-w-[500px] relative z-10 space-y-6">
+      <div className="w-full max-w-[460px] relative z-10 space-y-6">
         {/* Back Link */}
         {onExitAdminMode && (
           <button
@@ -239,107 +296,46 @@ export const AdminAuth: React.FC<AdminAuthProps> = ({
         <div className="text-center space-y-2">
           <div className="inline-flex items-center space-x-2 px-3.5 py-1.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs font-mono">
             <ShieldCheck className="w-3.5 h-3.5" />
-            <span>FIREBASE AUTHENTICATED GATEWAY</span>
+            <span>RESTRICTED ADMINISTRATIVE TERMINAL</span>
           </div>
 
           <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight font-space">
             CivicTwin <span className="text-amber-400">Admin Dashboard</span>
           </h1>
 
-          <p className="text-xs sm:text-sm text-slate-400 max-w-[420px] mx-auto">
-            Authorized municipal command suite for managing real-time citizen grievance reports, triaging civic assets, and updating Firestore work orders.
+          <p className="text-xs text-slate-400 max-w-[400px] mx-auto leading-relaxed">
+            Only authorized municipal administrator IDs added in Firebase can access this dashboard.
           </p>
         </div>
 
         {/* Main Auth Form Container */}
         <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-6 sm:p-8 backdrop-blur-xl shadow-2xl space-y-6">
-          {/* Mode Switcher */}
-          <div className="flex p-1 bg-slate-950 rounded-xl border border-slate-800 text-xs">
-            <button
-              type="button"
-              onClick={() => {
-                setAuthMode('signin');
-                setError(null);
-              }}
-              className={`flex-1 py-2 rounded-lg font-semibold flex items-center justify-center space-x-1.5 transition-all cursor-pointer ${
-                authMode === 'signin'
-                  ? 'bg-amber-500 text-slate-950 shadow-md font-bold'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <Lock className="w-3.5 h-3.5" />
-              <span>Admin Sign In</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setAuthMode('signup');
-                setError(null);
-              }}
-              className={`flex-1 py-2 rounded-lg font-semibold flex items-center justify-center space-x-1.5 transition-all cursor-pointer ${
-                authMode === 'signup'
-                  ? 'bg-amber-500 text-slate-950 shadow-md font-bold'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <UserCheck className="w-3.5 h-3.5" />
-              <span>Register Admin</span>
-            </button>
+          {/* Header Title inside card */}
+          <div className="flex items-center space-x-2 pb-3 border-b border-slate-800">
+            <Lock className="w-4 h-4 text-amber-400" />
+            <h2 className="text-sm font-bold text-white font-space">
+              Authorized Admin Sign In
+            </h2>
+            <span className="ml-auto text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/30">
+              Strict RBAC
+            </span>
           </div>
 
           {/* Error Banner */}
           {error && (
-            <div className="p-3.5 rounded-xl bg-rose-950/50 border border-rose-500/40 text-rose-300 text-xs flex items-start space-x-2.5">
-              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-              <span className="leading-relaxed">{error}</span>
+            <div className="p-3.5 rounded-xl bg-rose-950/60 border border-rose-500/50 text-rose-200 text-xs flex items-start space-x-2.5 animate-in fade-in">
+              <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <span className="leading-relaxed font-mono">{error}</span>
             </div>
           )}
 
           {/* Form Content */}
-          <form onSubmit={authMode === 'signin' ? handleSignIn : handleSignUp} className="space-y-4">
-            {authMode === 'signup' && (
-              <>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-slate-300 flex items-center space-x-1.5">
-                    <span>Administrator Name <span className="text-amber-400">*</span></span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={adminName}
-                    onChange={(e) => setAdminName(e.target.value)}
-                    placeholder="e.g. Er. M. Rajasekaran"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-slate-300">
-                    Department / Division
-                  </label>
-                  <select
-                    value={adminDepartment}
-                    onChange={(e) => setAdminDepartment(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500"
-                  >
-                    <option value="PWD Highways & Road Assets">PWD Highways & Road Assets</option>
-                    <option value="GCC Stormwater Drainage Division">GCC Stormwater Drainage Division</option>
-                    <option value="GCC Solid Waste Management">GCC Solid Waste Management</option>
-                    <option value="PWD Electrical & Lighting SCADA">PWD Electrical & Lighting SCADA</option>
-                    <option value="CMWSSB Water Supply & Pipelines">CMWSSB Water Supply & Pipelines</option>
-                    <option value="Greater Chennai Traffic Police Operations">Greater Chennai Traffic Police Operations</option>
-                    <option value="State Urban Development Command">State Urban Development Command</option>
-                  </select>
-                </div>
-              </>
-            )}
-
+          <form onSubmit={handleSignIn} className="space-y-4">
             {/* Email Field */}
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-slate-300 flex items-center space-x-1.5">
                 <Mail className="w-3.5 h-3.5 text-amber-400" />
-                <span>Official Administrator Email <span className="text-amber-400">*</span></span>
+                <span>Admin User ID / Email <span className="text-amber-400">*</span></span>
               </label>
               <input
                 type="email"
@@ -358,7 +354,7 @@ export const AdminAuth: React.FC<AdminAuthProps> = ({
                   <KeyRound className="w-3.5 h-3.5 text-amber-400" />
                   <span>Admin Password <span className="text-amber-400">*</span></span>
                 </label>
-                <span className="text-[10px] text-slate-500">Firebase Encrypted</span>
+                <span className="text-[10px] text-slate-500 font-mono">Firebase RBAC</span>
               </div>
               <div className="relative">
                 <input
@@ -367,7 +363,7 @@ export const AdminAuth: React.FC<AdminAuthProps> = ({
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter administrator password"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-3.5 pr-10 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-3.5 pr-10 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500 font-mono"
                 />
                 <button
                   type="button"
@@ -383,63 +379,27 @@ export const AdminAuth: React.FC<AdminAuthProps> = ({
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-3 px-4 bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-slate-950 font-bold text-xs rounded-xl shadow-lg shadow-amber-500/20 transition-all flex items-center justify-center space-x-2 cursor-pointer disabled:opacity-50 mt-2"
+              className="w-full py-3 px-4 bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-slate-950 font-bold text-xs rounded-xl shadow-lg shadow-amber-500/20 transition-all flex items-center justify-center space-x-2 cursor-pointer disabled:opacity-50 mt-3"
             >
               {loading ? (
                 <div className="flex items-center space-x-2">
                   <RefreshCw className="w-4 h-4 animate-spin text-slate-950" />
-                  <span>Verifying with Firebase Auth...</span>
+                  <span>Verifying Admin Permissions in Firebase...</span>
                 </div>
               ) : (
                 <>
                   <ShieldCheck className="w-4 h-4" />
-                  <span>{authMode === 'signin' ? 'Authenticate & Enter Admin Dashboard' : 'Register Administrator Account'}</span>
+                  <span>Authenticate & Enter Admin Dashboard</span>
                 </>
               )}
             </button>
           </form>
-
-          {/* Quick-Fill Authorized Admin Logins */}
-          <div className="pt-4 border-t border-slate-800/80 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-mono text-slate-400 uppercase tracking-wider flex items-center space-x-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                <span>Quick Authorized Admin Accounts:</span>
-              </span>
-              <span className="text-[10px] text-amber-400/80">Click to fill</span>
-            </div>
-
-            <div className="space-y-2">
-              {AUTHORIZED_ADMIN_CREDENTIALS.map((cred, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={() => handleQuickFill(cred)}
-                  className="w-full text-left p-2.5 rounded-xl bg-slate-950/70 hover:bg-slate-900 border border-slate-800/90 hover:border-amber-500/40 transition-all group cursor-pointer"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="font-semibold text-xs text-slate-200 group-hover:text-amber-400 transition-colors">
-                      {cred.name}
-                    </div>
-                    <span className="text-[10px] px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20 font-mono">
-                      {cred.role}
-                    </span>
-                  </div>
-                  <div className="text-[10px] text-slate-400 mt-0.5 flex items-center space-x-2">
-                    <span className="font-mono">{cred.email}</span>
-                    <span>·</span>
-                    <span>{cred.department}</span>
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
         </div>
 
         {/* Security Compliance note */}
         <div className="text-center font-mono text-[11px] text-slate-500 flex items-center justify-center space-x-2">
           <Database className="w-3.5 h-3.5 text-amber-500/70" />
-          <span>Connected to Firebase Firestore (fluent-brook-0lcf1)</span>
+          <span>Strict Role Verification via Cloud Firestore & Firebase Auth</span>
         </div>
       </div>
     </div>
